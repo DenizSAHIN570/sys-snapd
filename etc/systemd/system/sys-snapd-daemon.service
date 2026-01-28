@@ -1,0 +1,15 @@
+[Unit]
+Description=sys-snapd Flight Recorder (Daemon)
+After=network.target
+
+[Service]
+# Runs continuously, sampling every 50ms, keeping 60s buffer
+ExecStart=/usr/local/bin/sys-snapd --daemon --rate 50 --buffer 60
+Restart=always
+# High Priority Ensure it gets CPU even if system is thrashing
+Nice=-10
+CPUSchedulingPolicy=rr
+CPUSchedulingPriority=99
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=sys-snapd Single Shot
+
+[Service]
+Type=oneshot
+# Takes one full snapshot and appends to daily log
+ExecStart=/usr/local/bin/sys-snapd --snapshot --output /var/log/sys-snapd/daily.log

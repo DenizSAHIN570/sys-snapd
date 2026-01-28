@@ -1,0 +1,8 @@
+# etc/sys-snapd.toml
+[recorder]
+rate_ms = 50
+buffer_seconds = 60
+
+[triggers]
+cpu_percent = 95.0
+mem_percent = 98.0
