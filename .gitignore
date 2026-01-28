@@ -1,1 +1,15 @@
 Plan.md
+
+/target
+/Cargo.lock
+
+# IDE-specific files
+/.idea/
+/.vscode/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Crash dumps
+crash_dump_*.json
