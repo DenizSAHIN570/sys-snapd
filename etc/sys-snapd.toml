@@ -1,8 +1,46 @@
-# etc/sys-snapd.toml
-[recorder]
-rate_ms = 50
-buffer_seconds = 60
+# sys-snapd.toml
+# Configuration file for sys-snapd
 
-[triggers]
-cpu_percent = 95.0
-mem_percent = 98.0
+# Capture mode: lite, standard, or advanced
+mode = "standard"
+
+# Duration of the in-memory buffer, in seconds.
+buffer_seconds = 600
+
+# The interval at which to capture snapshots, in milliseconds.
+rate_ms = 5000
+
+[thresholds]
+# The CPU usage percentage that will trigger a flush of the buffer.
+cpu_percent = 80.0
+# The memory usage in bytes that will trigger a flush of the buffer.
+mem_bytes = 8000000000
+
+[logs]
+# For advanced mode: number of seconds of logs to capture
+seconds_to_capture = 30
+
+# Operational Settings (New in Phase 8-10)
+
+# Maximum crash dump file size in bytes (default: 100MB)
+max_crash_dump_size = 104857600
+
+# Action when crash dump exceeds size limit: truncate, stop, or compress (default: truncate)
+size_limit_action = "truncate"
+
+# Compression mode: always, never, or auto (default: auto)
+# auto: compress when size > 50% of max_crash_dump_size
+compression = "auto"
+
+# Compression level 1-9 (1=fastest, 6=default, 9=best)
+compression_level = 6
+
+# Flush behavior on shutdown: always, if_anomalous, or never (default: always)
+flush_on_shutdown = "always"
+
+# Enable daemon state logging (true/false)
+log_daemon_state = true
+
+# Log level for daemon state: error, warn, info, debug (default: info)
+log_level = "info"
+

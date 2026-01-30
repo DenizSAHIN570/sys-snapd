@@ -2,6 +2,10 @@
 
 This document outlines the development plan for `sys-snapd`, breaking the work into logical phases. The "Replay" functionality is considered out of scope for this initial plan.
 
+**Status:**
+- ✅ Phase 1-6: Completed
+- ✅ Phase 7: Three-Tier Capture Modes: Completed (January 2026)
+
 ---
 
 ## Phase 1: Core Data Structures and Data Collection
@@ -123,3 +127,70 @@ This phase prepares the project for distribution.
 *   **6.3. Review and Refine Documentation:**
     *   Update `README.md` to reflect the final implementation and usage instructions.
     *   Ensure all documentation is clear and accurate.
+
+---
+
+## Phase 7: Three-Tier Capture Modes ✅
+
+This phase adds configurable capture modes (lite, standard, advanced) to allow users to balance between performance and data granularity. **Completed January 2026.**
+
+### 7.1. Data Structure Enhancements
+-   Added `NetworkStats` and `InterfaceStats` for network interface statistics
+-   Added `LogEntry` struct for system log entries
+-   Extended `ProcessInfo` with optional fields: `command`, `user_id`, `parent_pid`, `state`, `threads`
+-   Updated `SystemState` with optional fields: `network_stats`, `all_processes`, `log_entries`
+
+### 7.2. Configuration Updates
+-   Added `CaptureMode` enum (Lite, Standard, Advanced)
+-   Added `LogSettings` struct with `seconds_to_capture` configuration
+-   Updated `Config` struct to include mode and log settings
+-   Default mode: `Standard`, Default log seconds: 30
+
+### 7.3. CLI Updates
+-   Added `--lite`, `--standard`, `--advanced` flags to both `snapshot` and `daemon` subcommands
+-   Implemented `resolve_mode()` function for CLI override of config file settings
+
+### 7.4. Data Collection Implementation
+-   Implemented `capture_disk_io()` - parses `/proc/diskstats` on Linux for read/write operations
+-   Implemented `capture_network_stats()` - parses `/proc/net/dev` on Linux for network interface statistics
+-   Implemented `capture_all_processes()` - captures all running processes with detailed information
+-   Implemented `capture_logs()` - uses `journalctl` to capture system logs (Linux only)
+-   Updated `capture_snapshot()` to be mode-aware and capture appropriate data based on mode
+
+### 7.5. Error Handling
+-   Added `Journalctl` and `NetworkStats` error variants to `AppError`
+-   Implemented graceful degradation: if features fail on unsupported platforms, returns empty/None values
+
+### 7.6. Testing
+-   Updated unit tests to include mode parameter
+-   Added test for mode resolution logic
+-   Updated integration tests for new CLI flags and config format
+
+### 7.7. Documentation Updates
+-   Updated `README.md` with detailed documentation of three capture modes
+-   Updated `etc/sys-snapd.toml` configuration file with mode and log settings
+-   Updated systemd service files to use new CLI format
+
+### Mode Feature Summary
+
+| Mode | CPU/Mem | Load | Disk I/O | Network | Top Processes | All Processes | System Logs |
+|------|----------|------|----------|---------|---------------|---------------|-------------|
+| Lite | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Standard | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Advanced | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+
+### Usage Examples
+
+```bash
+# Capture a lite snapshot (basic metrics only)
+sys-snapd snapshot --lite
+
+# Capture a standard snapshot (basic + all processes)
+sys-snapd snapshot --standard
+
+# Capture an advanced snapshot (standard + system logs, Linux only)
+sys-snapd snapshot --advanced
+
+# Run daemon in lite mode (minimal overhead)
+sys-snapd daemon --lite
+```

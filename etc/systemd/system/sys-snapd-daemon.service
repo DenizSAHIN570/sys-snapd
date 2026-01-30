@@ -3,8 +3,11 @@ Description=sys-snapd Flight Recorder (Daemon)
 After=network.target
 
 [Service]
-# Runs continuously, sampling every 50ms, keeping 60s buffer
-ExecStart=/usr/local/bin/sys-snapd --daemon --rate 50 --buffer 60
+# Runs continuously with standard mode (recommended).
+# Use --lite for minimal overhead or --advanced for full logging (Linux only).
+# Use --config /etc/sys-snapd.lite.toml for custom configuration.
+# Configuration (rate_ms, buffer_seconds, mode, etc.) is in /etc/sys-snapd.toml by default.
+ExecStart=/usr/local/bin/sys-snapd daemon --standard
 Restart=always
 # High Priority Ensure it gets CPU even if system is thrashing
 Nice=-10

@@ -1,0 +1,29 @@
+# sys-snapd.advanced.toml
+# Example configuration for advanced mode (full observability for debugging)
+
+# Advanced mode: standard + system logs (Linux only)
+mode = "advanced"
+
+# Lower frequency for resource-intensive operation: capture every 10 seconds
+rate_ms = 10000
+
+# Keep 2 minutes of data with logs
+buffer_seconds = 120
+
+[thresholds]
+# Conservative thresholds for comprehensive monitoring
+cpu_percent = 85.0
+mem_bytes = 6000000000
+
+[logs]
+# Capture last 60 seconds of logs for debugging
+seconds_to_capture = 60
+
+# Operational settings for full logging
+max_crash_dump_size = 209715200  # 200MB for logs + data
+size_limit_action = "compress"  # Prefer compression over truncation
+compression = "always"  # Always compress due to log overhead
+compression_level = 9  # Best compression to save space
+flush_on_shutdown = "always"
+log_daemon_state = true
+log_level = "debug"  # More logging for debugging

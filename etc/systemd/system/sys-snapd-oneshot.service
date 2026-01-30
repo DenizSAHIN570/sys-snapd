@@ -3,5 +3,7 @@ Description=sys-snapd Single Shot
 
 [Service]
 Type=oneshot
-# Takes one full snapshot and appends to daily log
-ExecStart=/usr/local/bin/sys-snapd --snapshot --output /var/log/sys-snapd/daily.log
+# Takes one standard snapshot and appends to daily log
+# Use --lite for minimal data or --advanced for full logging (Linux only).
+# Use --config /etc/sys-snapd.standard.toml for custom configuration.
+ExecStart=/usr/local/bin/sys-snapd snapshot --standard --output /var/log/sys-snapd/daily.log

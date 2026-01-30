@@ -1,0 +1,29 @@
+# sys-snapd.lite.toml
+# Example configuration for lite mode (minimal overhead, high-frequency)
+
+# Lite mode: basic CPU, memory, disk I/O, and network stats only
+mode = "lite"
+
+# High-frequency monitoring: capture every 50ms
+rate_ms = 50
+
+# Keep 60 seconds of data (1200 snapshots at 50ms)
+buffer_seconds = 60
+
+[thresholds]
+# Lower thresholds for lite mode (frequent but smaller anomalies)
+cpu_percent = 90.0
+mem_bytes = 4000000000
+
+[logs]
+# Logs not used in lite mode
+seconds_to_capture = 0
+
+# Operational settings
+max_crash_dump_size = 52428800  # 50MB limit for frequent captures
+size_limit_action = "truncate"
+compression = "auto"  # Compress when approaching limit
+compression_level = 3  # Faster compression for frequent writes
+flush_on_shutdown = "always"
+log_daemon_state = true
+log_level = "warn"  # Less verbose for high-frequency operation

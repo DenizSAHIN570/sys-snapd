@@ -1,0 +1,29 @@
+# sys-snapd.standard.toml
+# Example configuration for standard mode (recommended for production)
+
+# Standard mode: basic stats + all running processes
+mode = "standard"
+
+# Balanced monitoring: capture every 5 seconds
+rate_ms = 5000
+
+# Keep 10 minutes of data
+buffer_seconds = 600
+
+[thresholds]
+# Standard production thresholds
+cpu_percent = 80.0
+mem_bytes = 8000000000
+
+[logs]
+# Capture last 30 seconds of logs
+seconds_to_capture = 30
+
+# Operational settings (recommended defaults)
+max_crash_dump_size = 104857600  # 100MB
+size_limit_action = "truncate"
+compression = "auto"  # Compress when approaching disk limits
+compression_level = 6
+flush_on_shutdown = "always"
+log_daemon_state = true
+log_level = "info"
