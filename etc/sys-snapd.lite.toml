@@ -27,3 +27,5 @@ compression_level = 3  # Faster compression for frequent writes
 flush_on_shutdown = "always"
 log_daemon_state = true
 log_level = "warn"  # Less verbose for high-frequency operation
+flush_cooldown_seconds = 30  # Shorter cooldown for high-frequency captures
+crash_dump_dir = "."

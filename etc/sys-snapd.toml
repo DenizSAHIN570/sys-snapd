@@ -44,3 +44,9 @@ log_daemon_state = true
 # Log level for daemon state: error, warn, info, debug (default: info)
 log_level = "info"
 
+# Cooldown in seconds between crash dump flushes (default: 60)
+flush_cooldown_seconds = 60
+
+# Directory for crash dump output files (default: current directory)
+crash_dump_dir = "."
+

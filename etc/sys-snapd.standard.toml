@@ -27,3 +27,5 @@ compression_level = 6
 flush_on_shutdown = "always"
 log_daemon_state = true
 log_level = "info"
+flush_cooldown_seconds = 60
+crash_dump_dir = "."

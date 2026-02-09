@@ -37,7 +37,7 @@ enum AppError {
 }
 
 /// Represents memory statistics of the system.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct MemoryStats {
     /// Total available memory in bytes.
     total: u64,
@@ -50,7 +50,7 @@ struct MemoryStats {
 }
 
 /// Represents disk I/O statistics.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct DiskStats {
     /// Number of read operations.
     read_ops: u64,
@@ -59,14 +59,14 @@ struct DiskStats {
 }
 
 /// Represents network interface statistics.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct NetworkStats {
     /// Statistics for each network interface.
     interfaces: Vec<InterfaceStats>,
 }
 
 /// Represents statistics for a single network interface.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct InterfaceStats {
     /// Interface name (e.g., "eth0", "wlan0").
     name: String,
@@ -81,7 +81,7 @@ struct InterfaceStats {
 }
 
 /// Represents a single log entry.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct LogEntry {
     /// Timestamp of the log entry.
     timestamp: DateTime<Utc>,
@@ -94,7 +94,7 @@ struct LogEntry {
 }
 
 /// Represents information about a single process.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct ProcessInfo {
     /// Process ID.
     pid: usize,
@@ -117,7 +117,7 @@ struct ProcessInfo {
 }
 
 /// Represents the overall state of the system at a given point in time.
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 struct SystemState {
     /// Timestamp when the snapshot was taken.
     timestamp: DateTime<Utc>,
@@ -299,6 +299,12 @@ struct Config {
     /// Log level for daemon state logging.
     #[serde(default)]
     log_level: LogLevel,
+    /// Cooldown in seconds between crash dump flushes (prevents duplicates).
+    #[serde(default = "default_flush_cooldown")]
+    flush_cooldown_seconds: u64,
+    /// Directory for crash dump output files.
+    #[serde(default = "default_crash_dump_dir")]
+    crash_dump_dir: String,
 }
 
 /// Default value for `buffer_seconds` (10 minutes).
@@ -331,6 +337,16 @@ fn default_log_daemon_state() -> bool {
     true
 }
 
+/// Default cooldown between flushes (60 seconds).
+fn default_flush_cooldown() -> u64 {
+    60
+}
+
+/// Default crash dump output directory.
+fn default_crash_dump_dir() -> String {
+    ".".to_string()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -349,6 +365,8 @@ impl Default for Config {
             flush_on_shutdown: FlushOnShutdown::default(),
             log_daemon_state: default_log_daemon_state(),
             log_level: LogLevel::default(),
+            flush_cooldown_seconds: default_flush_cooldown(),
+            crash_dump_dir: default_crash_dump_dir(),
         }
     }
 }
@@ -375,22 +393,30 @@ fn read_daemon_state() -> Option<DaemonState> {
 }
 
 /// Validates that a path is safe and doesn't contain path traversal.
+///
+/// Canonicalizes the parent directory to resolve symlinks and relative components,
+/// then verifies it exists. Rejects paths containing `..` as an additional guard.
 fn validate_path(path: &str) -> Result<(), AppError> {
     if path.contains("..") {
         return Err(AppError::FileCreate(format!("Path traversal not allowed: {}", path)));
     }
-    
+
     let path_obj = std::path::Path::new(path);
-    
+
     let parent = match path_obj.parent() {
-        Some(p) => p,
-        None => std::path::Path::new("."),
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
     };
-    
-    if !parent.as_os_str().is_empty() && !parent.exists() {
-        return Err(AppError::FileCreate(format!("Directory does not exist: {}", parent.display())));
+
+    // Canonicalize resolves symlinks and relative components
+    let canonical_parent = parent.canonicalize().map_err(|e| {
+        AppError::FileCreate(format!("Cannot resolve directory '{}': {}", parent.display(), e))
+    })?;
+
+    if !canonical_parent.is_dir() {
+        return Err(AppError::FileCreate(format!("Not a directory: {}", canonical_parent.display())));
     }
-    
+
     Ok(())
 }
 
@@ -446,12 +472,18 @@ struct FlightRecorder {
     config: Config,
     /// Current capture mode.
     mode: CaptureMode,
-    /// Daemon uptime in seconds.
+    /// Daemon uptime in seconds (derived from started_at).
     uptime_seconds: u64,
     /// Timestamp of last anomaly detection.
     last_anomaly: Option<DateTime<Utc>>,
     /// Number of ticks performed.
     tick_count: u64,
+    /// Wall clock instant when the recorder was created.
+    started_at: std::time::Instant,
+    /// Approximate running total of buffer size in bytes.
+    estimated_buffer_size: u64,
+    /// Timestamp of last flush (for cooldown).
+    last_flush: Option<std::time::Instant>,
 }
 
 /// Represents daemon state for status command.
@@ -491,6 +523,9 @@ impl FlightRecorder {
             uptime_seconds: 0,
             last_anomaly: None,
             tick_count: 0,
+            started_at: std::time::Instant::now(),
+            estimated_buffer_size: 0,
+            last_flush: None,
         }
     }
 
@@ -499,13 +534,23 @@ impl FlightRecorder {
     /// If the buffer is full, the oldest snapshot is removed.
     fn tick(&mut self) {
         let snap = self.capture_snapshot();
+        let snap_size = serde_json::to_string(&snap)
+            .map(|s| s.as_bytes().len() as u64)
+            .unwrap_or(0);
+
         if self.buffer.len() == self.capacity {
+            // Estimate the size of the removed snapshot as average
+            if !self.buffer.is_empty() {
+                let avg = self.estimated_buffer_size / self.buffer.len() as u64;
+                self.estimated_buffer_size = self.estimated_buffer_size.saturating_sub(avg);
+            }
             self.buffer.pop_front();
         }
+        self.estimated_buffer_size += snap_size;
         self.buffer.push_back(snap);
         self.tick_count += 1;
-        self.uptime_seconds += self.config.rate_ms / 1000;
-        
+        self.uptime_seconds = self.started_at.elapsed().as_secs();
+
         self.log_daemon_state_if_needed();
     }
 
@@ -540,31 +585,35 @@ impl FlightRecorder {
         }
     }
 
-    /// Calculates the estimated size of the current buffer in bytes.
+    /// Returns the estimated size of the current buffer in bytes.
     fn calculate_buffer_size(&self) -> u64 {
-        serde_json::to_string(&self.buffer)
-            .map(|s| s.as_bytes().len() as u64)
-            .unwrap_or(0)
+        self.estimated_buffer_size
     }
 
     /// Truncates the buffer if it exceeds the configured size limit.
     ///
+    /// Removes snapshots one at a time until the estimated size fits within
+    /// the limit, preserving as much data as possible.
+    ///
     /// Returns the number of snapshots removed.
     fn truncate_buffer_if_needed(&mut self) -> usize {
-        let buffer_size = self.calculate_buffer_size();
-        
-        if buffer_size <= self.config.max_crash_dump_size {
+        if self.estimated_buffer_size <= self.config.max_crash_dump_size {
             return 0;
         }
-        
-        let min_buffer_size = std::cmp::max(10, self.capacity / 10);
+
+        let avg_snap_size = if self.buffer.is_empty() {
+            return 0;
+        } else {
+            self.estimated_buffer_size / self.buffer.len() as u64
+        };
+
         let mut removed_count = 0;
-        
-        while self.buffer.len() > min_buffer_size {
+        while self.estimated_buffer_size > self.config.max_crash_dump_size && self.buffer.len() > 1 {
             self.buffer.pop_front();
+            self.estimated_buffer_size = self.estimated_buffer_size.saturating_sub(avg_snap_size);
             removed_count += 1;
         }
-        
+
         if removed_count > 0 && self.config.log_daemon_state {
             println!("[{}] Truncating buffer: removed {} oldest snapshots to fit within {} byte limit",
                 chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"),
@@ -572,7 +621,7 @@ impl FlightRecorder {
                 self.config.max_crash_dump_size
             );
         }
-        
+
         removed_count
     }
 
@@ -580,7 +629,16 @@ impl FlightRecorder {
     ///
     /// Populates a `SystemState` struct with data based on the current capture mode.
     fn capture_snapshot(&mut self) -> SystemState {
-        self.sys.refresh_all();
+        // Use targeted refreshes based on capture mode to reduce overhead,
+        // especially at high-frequency (50ms) intervals in lite mode.
+        self.sys.refresh_cpu();
+        self.sys.refresh_memory();
+        match self.mode {
+            CaptureMode::Lite => {},
+            CaptureMode::Standard | CaptureMode::Advanced => {
+                self.sys.refresh_processes();
+            },
+        }
 
         let load_avg = self.sys.load_average();
         let top_processes = self.sys.processes();
@@ -649,7 +707,7 @@ impl FlightRecorder {
                 let mut write_ops = 0u64;
                 for line in content.lines() {
                     let parts: Vec<&str> = line.split_whitespace().collect();
-                    if parts.len() >= 6 {
+                    if parts.len() >= 8 {
                         read_ops += parts[3].parse::<u64>().unwrap_or(0);
                         write_ops += parts[7].parse::<u64>().unwrap_or(0);
                     }
@@ -674,10 +732,10 @@ impl FlightRecorder {
                     if parts.len() >= 17 {
                         if let Some(name_end) = parts[0].find(':') {
                             let name = parts[0][..name_end].to_string();
-                            let bytes_recv = parts[1].parse().ok()?;
-                            let packets_recv = parts[2].parse().ok()?;
-                            let bytes_sent = parts[9].parse().ok()?;
-                            let packets_sent = parts[10].parse().ok()?;
+                            let bytes_recv = match parts[1].parse() { Ok(v) => v, Err(_) => continue };
+                            let packets_recv = match parts[2].parse() { Ok(v) => v, Err(_) => continue };
+                            let bytes_sent = match parts[9].parse() { Ok(v) => v, Err(_) => continue };
+                            let packets_sent = match parts[10].parse() { Ok(v) => v, Err(_) => continue };
                             interfaces.push(InterfaceStats {
                                 name,
                                 bytes_recv,
@@ -710,7 +768,7 @@ impl FlightRecorder {
                 cpu_usage: p.cpu_usage(),
                 mem_usage: p.memory(),
                 command: Some(p.cmd().join(" ")),
-                user_id: Some(p.user_id().unwrap_or(0)),
+                user_id: p.user_id().map(|uid| **uid),
                 parent_pid: Some(p.parent().map(|p| p.as_u32() as usize).unwrap_or(0)),
                 state: Some(format!("{:?}", p.status())),
                 threads: None, // sysinfo 0.30 doesn't expose thread count directly
@@ -814,6 +872,14 @@ impl FlightRecorder {
         false
     }
 
+    /// Returns true if a flush happened recently (within the configured cooldown).
+    fn is_flush_on_cooldown(&self) -> bool {
+        if let Some(last) = self.last_flush {
+            return last.elapsed().as_secs() < self.config.flush_cooldown_seconds;
+        }
+        false
+    }
+
     /// Checks if there's a recent anomaly in the buffer (within last 60 seconds).
     fn has_recent_anomaly(&self) -> bool {
         if let Some(anomaly_time) = self.last_anomaly {
@@ -865,12 +931,12 @@ impl FlightRecorder {
     /// # Errors
     ///
     /// Returns `AppError` if file creation, JSON serialization, or file writing fails.
-    fn flush_to_disk(&self) -> Result<(), AppError> {
+    fn flush_to_disk(&mut self) -> Result<(), AppError> {
         use std::fs::File;
         use std::io::Write;
 
         let removed_count = self.truncate_buffer_if_needed();
-        
+
         let buffer_size = self.calculate_buffer_size();
         let needs_compression = match self.config.compression {
             CompressionMode::Always => true,
@@ -878,33 +944,52 @@ impl FlightRecorder {
             CompressionMode::Auto => buffer_size > (self.config.max_crash_dump_size / 2),
         };
 
+        // Ensure the crash dump directory exists
+        let dump_dir = std::path::Path::new(&self.config.crash_dump_dir);
+        if !dump_dir.exists() {
+            std::fs::create_dir_all(dump_dir).map_err(|e| {
+                AppError::FileCreate(format!("Failed to create crash dump directory '{}': {}", self.config.crash_dump_dir, e))
+            })?;
+        }
+
         let timestamp = Utc::now().format("%Y%m%d%H%M%S").to_string();
         let (filename, file_data) = if needs_compression {
             let json_data = serde_json::to_string_pretty(&self.buffer).map_err(AppError::Json)?;
-            
+
             use flate2::write::GzEncoder;
-            let mut encoder = GzEncoder::new(json_data.as_bytes(), flate2::Compression::new(self.config.compression_level));
-            let mut compressed_data = Vec::new();
-            encoder.read_all(json_data.as_bytes(), &mut compressed_data).map_err(|e| {
-                AppError::FileCreate(format!("Compression failed: {}", e)))
+            let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::new(self.config.compression_level));
+            encoder.write_all(json_data.as_bytes()).map_err(|e| {
+                AppError::FileCreate(format!("Compression failed: {}", e))
             })?;
-            
-            (format!("crash_dump_{}.json.gz", timestamp), compressed_data)
+            let compressed_data = encoder.finish().map_err(|e| {
+                AppError::FileCreate(format!("Compression finish failed: {}", e))
+            })?;
+
+            let name = format!("crash_dump_{}.json.gz", timestamp);
+            (dump_dir.join(&name).to_string_lossy().to_string(), compressed_data)
         } else {
             let json_data = serde_json::to_string_pretty(&self.buffer).map_err(AppError::Json)?;
-            (format!("crash_dump_{}.json", timestamp), json_data.into_bytes())
+            let name = format!("crash_dump_{}.json", timestamp);
+            (dump_dir.join(&name).to_string_lossy().to_string(), json_data.into_bytes())
         };
 
-        let mut file = File::create(&filename).map_err(|e| AppError::FileCreate(e.to_string()))?;
-        
         #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::Permissions::from_mode(0o600);
-            file.set_permissions(perms).map_err(|e| AppError::FileCreate(e.to_string()))?;
-        }
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&filename)
+                .map_err(|e| AppError::FileCreate(e.to_string()))?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let mut file = File::create(&filename).map_err(|e| AppError::FileCreate(e.to_string()))?;
 
         file.write_all(&file_data).map_err(|e| AppError::FileWrite(e.to_string()))?;
+
+        self.last_flush = Some(std::time::Instant::now());
 
         let compression_note = if needs_compression { " (compressed)" } else { "" };
         let truncation_note = if removed_count > 0 {
@@ -1064,24 +1149,64 @@ async fn main() -> Result<(), AppError> {
 
             let interval = tokio::time::Duration::from_millis(config.rate_ms);
 
-            let state_file_path = config_path.unwrap_or_else(|| {
-                if std::path::Path::new("/etc/sys-snapd.toml").exists() {
-                    "/etc/sys-snapd.toml".to_string()
-                } else {
-                    "sys-snapd.toml".to_string()
-                }
-            });
-
-            loop {
-                recorder.tick();
-                recorder.write_state_file(&state_file_path);
-                
-                if let Some(latest_snapshot) = recorder.buffer.back() {
-                    if recorder.detect_anomaly(latest_snapshot) {
-                        recorder.flush_to_disk()?;
+            let state_file_path = match config_path {
+                Some(p) => p.to_string(),
+                None => {
+                    if std::path::Path::new("/etc/sys-snapd.toml").exists() {
+                        "/etc/sys-snapd.toml".to_string()
+                    } else {
+                        "sys-snapd.toml".to_string()
                     }
                 }
-                tokio::time::sleep(interval).await;
+            };
+
+            let shutdown = tokio::signal::ctrl_c();
+            tokio::pin!(shutdown);
+
+            loop {
+                tokio::select! {
+                    _ = &mut shutdown => {
+                        println!("\n[{}] Received shutdown signal, stopping daemon...",
+                            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"));
+
+                        let should_flush = match recorder.config.flush_on_shutdown {
+                            FlushOnShutdown::Always => true,
+                            FlushOnShutdown::IfAnomalous => recorder.has_recent_anomaly(),
+                            FlushOnShutdown::Never => false,
+                        };
+                        if should_flush && !recorder.buffer.is_empty() {
+                            println!("[{}] Flushing buffer before exit...",
+                                chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"));
+                            if let Err(e) = recorder.flush_to_disk() {
+                                eprintln!("Error flushing buffer on shutdown: {}", e);
+                            }
+                        }
+
+                        // Clean up state file on Linux
+                        #[cfg(target_os = "linux")]
+                        {
+                            let _ = std::fs::remove_file("/var/run/sys-snapd.state");
+                        }
+
+                        println!("[{}] Daemon stopped after {}s uptime",
+                            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S"),
+                            recorder.uptime_seconds);
+                        break;
+                    }
+                    _ = tokio::time::sleep(interval) => {
+                        recorder.tick();
+                        recorder.write_state_file(&state_file_path);
+
+                        // Clone the snapshot to avoid holding an immutable borrow on
+                        // recorder while calling detect_anomaly (&mut self).
+                        let anomaly = recorder.buffer.back().cloned().map(|snap| {
+                            recorder.detect_anomaly(&snap)
+                        });
+                        if anomaly == Some(true) && !recorder.is_flush_on_cooldown() {
+                            recorder.flush_to_disk()?;
+                        }
+                    }
+                }
             }
         }
     }

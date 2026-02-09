@@ -27,3 +27,5 @@ compression_level = 9  # Best compression to save space
 flush_on_shutdown = "always"
 log_daemon_state = true
 log_level = "debug"  # More logging for debugging
+flush_cooldown_seconds = 120  # Longer cooldown for resource-intensive mode
+crash_dump_dir = "."

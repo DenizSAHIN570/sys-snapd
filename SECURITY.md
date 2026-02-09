@@ -15,7 +15,7 @@ We take the security of `sys-snapd` seriously. If you discover a security vulner
 
 **Please DO NOT open a public issue.**
 
-Instead, please send an email to [security@example.com](mailto:security@example.com) (replace with actual security email address).
+Instead, please use [GitHub's private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) to submit your report.
 We will acknowledge your email within 24 hours and will send a more detailed response within 48 hours, indicating the next steps in handling your report.
 
 Please provide as much detail as possible about the vulnerability, including:
